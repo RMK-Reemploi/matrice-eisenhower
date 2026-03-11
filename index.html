@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Matrice Eisenhower – Atelier Menuiserie</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+<link href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css" rel="stylesheet">
+</head>
+<body class="bg-gray-100">
+<div id="root"></div>
+<script type="text/babel">
+
+const CLIENT_ID = "f49564cb-dad1-49df-a7b3-b1e953077e8c";
+const TENANT_ID = "f79295fe-49ad-4396-9201-ae868443c80c";
+const REDIRECT_URI = "https://rmk-reemploi.github.io/matrice-eisenhower/";
+const SCOPES = "Tasks.Read Tasks.ReadWrite User.Read";
+
+const TODAY = new Date();
+TODAY.setHours(0,0,0,0);
+
+function addWorkingDays(date, days) {
+  let d = new Date(date), added = 0;
+  while (added < days) { d.setDate(d.getDate()+1); if(d.getDay()!==0&&d.getDay()!==6) added++; }
+  return d;
+}
+const DEADLINE_URGENT = addWorkingDays(TODAY, 5);
+
+const COLLEAGUES = ["tgambert","mwilson","pberkane","ahabert"];
+const COLLEAGUE_NAMES = {tgambert:"Thomas Gambert",mwilson:"Max Wilson",pberkane:"Pauline Berkane",ahabert:"Axel Habert"};
+
+function isColleague(assignees=[]) {
+  return assignees.some(a => COLLEAGUES.includes((a.emailAddress||"").toLowerCase().split("@")[0]));
+}
+function getAssigneeName(assignees=[]) {
+  for(const a of assignees){ const k=(a.emailAddress||"").toLowerCase().split("@")[0]; if(COLLEAGUE_NAMES[k]) return COLLEAGUE_NAMES[k]; }
+  return null;
+}
+function isUrgent(due){ return due ? new Date(due)<=DEADLINE_URGENT : false; }
+function classify(task){
+  const urgent=isUrgent(task.dueDateTime?.dateTime);
+  const colleague=isColleague(task.assignedTo||[]);
+  if(colleague) return "delegate";
+  if(urgent) return "do";
+  if(task.importance==="high") return "plan";
+  return "eliminate";
+}
+function formatDate(d){ return d ? new Date(d).toLocaleDateString("fr-FR",{day:"2-digit",month:"2-digit"}) : "—"; }
+function daysLeft(due){ return due ? Math.ceil((new Date(due)-TODAY)/86400000) : null; }
+function sortByDate(tasks){
+  return [...tasks].sort((a,b)=>{
+    const da=a.dueDateTime?.dateTime, db=b.dueDateTime?.dateTime;
+    if(!da) return 1; if(!db) return -1;
+    return new Date(da)-new Date(db);
+  });
+}
+
+const QUADRANTS = {
+  do:       {label:"🔴 FAIRE",     sub:"Urgent & à traiter",         bg:"bg-red-50",    border:"border-red-300",    badge:"bg-red-100 text-red-700"},
+  plan:     {label:"🟡 PLANIFIER", sub:"Important & pas urgent",     bg:"bg-yellow-50", border:"border-yellow-300", badge:"bg-yellow-100 text-yellow-700"},
+  delegate: {label:"🟠 DÉLÉGUER",  sub:"Assigné à l'équipe",         bg:"bg-orange-50", border:"border-orange-300", badge:"bg-orange-100 text-orange-700"},
+  eliminate:{label:"⚪ ÉLIMINER",  sub:"Pas important & pas urgent", bg:"bg-gray-50",   border:"border-gray-300",   badge:"bg-gray-100 text-gray-600"},
+};
+
+function TaskCard({task, listName}){
+  const due=task.dueDateTime?.dateTime;
+  const days=daysLeft(due);
+  const assigneeName=getAssigneeName(task.assignedTo||[]);
+  return (
+    <div className="flex items-start gap-2 p-2 rounded-lg border bg-white shadow-sm mb-2">
+      <div className="flex-1 min-w-0">
+        <p className="text-sm font-medium leading-tight text-gray-800">{task.title}</p>
+        <div className="flex flex-wrap gap-1 mt-1">
+          <span className="text-xs bg-blue-50 text-blue-600 rounded px-1 py-0.5">{listName}</span>
+          {assigneeName && <span className="text-xs bg-purple-50 text-purple-600 rounded px-1 py-0.5">👤 {assigneeName}</span>}
+          {due && <span className={`text-xs rounded px-1 py-0.5 font-medium ${days<=1?"bg-red-100 text-red-600":days<=3?"bg-orange-100 text-orange-600":"bg-gray-100 text-gray-500"}`}>
+            📅 {formatDate(due)} · J+{days}
+          </span>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Quadrant({qKey, tasks, listMap}){
+  const q=QUADRANTS[qKey];
+  const sorted=sortByDate(tasks);
+  return (
+    <div className={`rounded-xl border-2 ${q.border} ${q.bg} p-3 flex flex-col`}>
+      <div className="mb-2">
+        <span className={`text-xs font-bold px-2 py-1 rounded-full ${q.badge}`}>{q.label}</span>
+        <p className="text-xs text-gray-400 mt-1">{q.sub}</p>
+      </div>
+      <div className="flex-1 overflow-y-auto" style={{maxHeight:"260px"}}>
+        {sorted.length===0
+          ? <p className="text-xs text-gray-300 italic mt-2">Aucune tâche</p>
+          : sorted.map(t=><TaskCard key={t.id} task={t} listName={listMap[t.listId]||"?"}/>)}
+      </div>
+      <div className="mt-2 text-xs text-gray-400 text-right">{tasks.length} tâche{tasks.length!==1?"s":""}</div>
+    </div>
+  );
+}
+
+function App(){
+  const [token, setToken] = React.useState(null);
+  const [tasks, setTasks] = React.useState([]);
+  const [listMap, setListMap] = React.useState({});
+  const [loading, setLoading] = React.useState(false);
+  const [error, setError] = React.useState(null);
+  const [filter, setFilter] = React.useState("all");
+  const [lastSync, setLastSync] = React.useState(null);
+
+  React.useEffect(()=>{
+    const hash = window.location.hash.substring(1);
+    const params = new URLSearchParams(hash);
+    const t = params.get("access_token");
+    if(t){ setToken(t); window.history.replaceState(null,null," "); }
+  },[]);
+
+  const sync = React.useCallback(async(t)=>{
+    const tok=t||token; if(!tok) return;
+    setLoading(true); setError(null);
+    try {
+      const headers={Authorization:`Bearer ${tok}`};
+      const listsRes=await fetch("https://graph.microsoft.com/v1.0/me/todo/lists",{headers});
+      const listsData=await listsRes.json();
+      if(listsData.error) throw new Error(listsData.error.message);
+      const lists=listsData.value||[];
+      const lMap={};
+      lists.forEach(l=>lMap[l.id]=l.displayName);
+      setListMap(lMap);
+      const allTasks=[];
+      for(const list of lists){
+        const tRes=await fetch(`https://graph.microsoft.com/v1.0/me/todo/lists/${list.id}/tasks?$filter=status ne 'completed'`,{headers});
+        const tData=await tRes.json();
+        (tData.value||[]).forEach(t=>allTasks.push({...t,listId:list.id}));
+      }
+      setTasks(allTasks);
+      setLastSync(new Date());
+    } catch(e){ setError(e.message); }
+    finally{ setLoading(false); }
+  },[token]);
+
+  React.useEffect(()=>{ if(token) sync(token); },[token]);
+
+  function login(){
+    const url=`https://login.microsoftonline.com/${TENANT_ID}/oauth2/v2.0/authorize?`+
+      `client_id=${CLIENT_ID}&response_type=token&redirect_uri=${encodeURIComponent(REDIRECT_URI)}`+
+      `&scope=${encodeURIComponent(SCOPES)}&response_mode=fragment`;
+    window.location.href=url;
+  }
+
+  if(!token) return (
+    <div style={{minHeight:"100vh"}} className="bg-gray-100 flex items-center justify-center">
+      <div className="bg-white rounded-2xl shadow-lg p-8 max-w-sm w-full text-center">
+        <div style={{fontSize:"3rem"}} className="mb-4">🪵</div>
+        <h1 className="text-xl font-bold text-gray-800 mb-2">Matrice Eisenhower</h1>
+        <p className="text-sm text-gray-500 mb-6">Connecte-toi avec ton compte Microsoft pour charger tes tâches To Do en temps réel.</p>
+        <button onClick={login} className="w-full bg-blue-600 text-white font-medium py-3 px-6 rounded-xl flex items-center justify-center gap-2">
+          <svg width="18" height="18" viewBox="0 0 21 21"><rect x="1" y="1" width="9" height="9" fill="#f25022"/><rect x="11" y="1" width="9" height="9" fill="#7fba00"/><rect x="1" y="11" width="9" height="9" fill="#00a4ef"/><rect x="11" y="11" width="9" height="9" fill="#ffb900"/></svg>
+          Se connecter avec Microsoft
+        </button>
+      </div>
+    </div>
+  );
+
+  const projects=["all",...Object.values(listMap)];
+  const visible=tasks.filter(t=>filter==="all"||listMap[t.listId]===filter);
+  const byQ={do:[],plan:[],delegate:[],eliminate:[]};
+  visible.forEach(t=>byQ[classify(t)].push(t));
+
+  return (
+    <div style={{minHeight:"100vh"}} className="bg-gray-100 p-4">
+      <div style={{maxWidth:"1024px",margin:"0 auto"}}>
+        <div className="flex items-center justify-between mb-4">
+          <div>
+            <h1 className="text-xl font-bold text-gray-800">🪵 Matrice Eisenhower</h1>
+            <p className="text-xs text-gray-400">
+              {TODAY.toLocaleDateString("fr-FR",{weekday:"long",day:"2-digit",month:"long"})}
+              {lastSync && ` · Sync ${lastSync.toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"})}`}
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <button onClick={()=>sync()} disabled={loading}
+              className={`text-xs px-4 py-2 rounded-full font-medium ${loading?"bg-gray-200 text-gray-400":"bg-gray-800 text-white"}`}>
+              {loading?"⏳ Chargement...":"🔄 Synchroniser"}
+            </button>
+            <button onClick={()=>setToken(null)} className="text-xs px-4 py-2 rounded-full border border-gray-300 text-gray-500">
+              Déconnexion
+            </button>
+          </div>
+        </div>
+
+        {error && <div className="bg-red-50 border border-red-200 rounded-lg p-3 mb-4 text-sm text-red-600">⚠️ {error}</div>}
+
+        <div className="flex flex-wrap gap-2 mb-4 items-center">
+          <span className="text-xs text-gray-500 font-medium">Projet :</span>
+          {projects.map(p=>(
+            <button key={p} onClick={()=>setFilter(p)}
+              className={`text-xs px-3 py-1 rounded-full border ${filter===p?"bg-gray-800 text-white border-gray-800":"bg-white text-gray-600 border-gray-200"}`}>
+              {p==="all"?"Tous":p}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <Quadrant qKey="do"        tasks={byQ.do}        listMap={listMap}/>
+          <Quadrant qKey="plan"      tasks={byQ.plan}      listMap={listMap}/>
+          <Quadrant qKey="delegate"  tasks={byQ.delegate}  listMap={listMap}/>
+          <Quadrant qKey="eliminate" tasks={byQ.eliminate} listMap={listMap}/>
+        </div>
+
+        {tasks.length>0 && <p className="text-center text-xs text-gray-400 mt-4">{tasks.length} tâches chargées depuis Microsoft To Do</p>}
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.render(<App/>, document.getElementById("root"));
+</script>
+</body>
+</html>
